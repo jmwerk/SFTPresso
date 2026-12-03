@@ -14,6 +14,34 @@
             "preLaunchTask": "npm"
         },
         {
+            "name": "Launch Extension: broken sftp.json",
+            "type": "extensionHost",
+            "request": "launch",
+            "runtimeExecutable": "${execPath}",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceRoot}",
+                "--disable-extensions",
+                "${workspaceRoot}/test/manual/broken-config"
+            ],
+            "sourceMaps": true,
+            "outFiles": [ "${workspaceRoot}/dist/**/*.js" ],
+            "preLaunchTask": "npm"
+        },
+        {
+            "name": "Launch Extension: valid sftp.json",
+            "type": "extensionHost",
+            "request": "launch",
+            "runtimeExecutable": "${execPath}",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceRoot}",
+                "--disable-extensions",
+                "${workspaceRoot}/test/manual/valid-config"
+            ],
+            "sourceMaps": true,
+            "outFiles": [ "${workspaceRoot}/dist/**/*.js" ],
+            "preLaunchTask": "npm"
+        },
+        {
             "name": "Launch Tests",
             "type": "extensionHost",
             "request": "launch",
