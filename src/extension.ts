@@ -23,10 +23,15 @@ import { setManagedStorePath } from './core/remote-client/hostKeyStore';
 import { checkForLegacyExtensions } from './modules/legacyExtensionCheck';
 
 async function setupWorkspaceFolder(dir) {
-  const configs = await tryLoadConfigs(dir);
-  configs.forEach(config => {
-    createFileService(config, dir);
-  });
+  // one folder's broken sftp.json must not keep the other folders from loading
+  try {
+    const configs = await tryLoadConfigs(dir);
+    configs.forEach(config => {
+      createFileService(config, dir);
+    });
+  } catch (error) {
+    reportError(error);
+  }
 }
 
 // The connections the current configs (under the active profile) would use.
@@ -115,14 +120,26 @@ export async function activate(context: vscode.ExtensionContext) {
       app.remoteExplorer.refresh();
     }
   });
+  // sftp.enabled is already set, so the views are visible: give them their providers before
+  // loading configs, or a failed load leaves "no data provider registered" until a reload
+  try {
+    app.remoteExplorer = new RemoteExplorer(context);
+    app.transferView = new TransferView(context);
+  } catch (error) {
+    reportError(error, 'views');
+  }
+
   try {
     await setup(workspaceFolders);
     refreshUploadOnSaveState();
-    app.remoteExplorer = new RemoteExplorer(context);
-    app.remoteExplorer.setProfiles(app.state.profile, app.state.availableProfiles);
-    app.transferView = new TransferView(context);
   } catch (error) {
     reportError(error);
+  }
+
+  if (app.remoteExplorer) {
+    app.remoteExplorer.setProfiles(app.state.profile, app.state.availableProfiles);
+    // the tree may have rendered before any service existed
+    app.remoteExplorer.refresh();
   }
 }
 
