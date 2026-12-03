@@ -1,3 +1,7 @@
+## 1.42.1 - 2026-12-03
+
+* Fix : **Remote Explorer no longer shows "There is no data provider registered".** When `.vscode/sftp.json` had a syntax error at startup, the Remote Explorer and Transfers views were never created, so VS Code showed that message instead, and it stayed until a window reload even after the file was fixed. The views now always load, the parse error still goes to the SFTPresso output channel, and saving the fixed file brings the connection back without a reload. A broken config in one workspace folder no longer stops the other folders from loading. ([#184](https://github.com/jmwerk/SFTPresso/pull/184))
+
 ## 1.42.0 - 2026-11-13
 
 * New Feature : **Run commands on the server after an upload.** The new `afterUpload` option runs one or more shell commands in `remotePath` once an upload, folder upload, sync or **Upload Changed Files** finishes — clearing a cache, restarting a queue. A batch runs them once, after uploads have been quiet for `delay` ms, and only if every upload succeeded. Set `onSave: true` to include upload on save. Because `sftp.json` can come from a cloned repo, the first run of each command set asks **Run / Always Run / Skip**, and untrusted workspaces never run them. Output goes to the SFTPresso output channel. SFTP only. ([#168](https://github.com/jmwerk/SFTPresso/pull/168))
