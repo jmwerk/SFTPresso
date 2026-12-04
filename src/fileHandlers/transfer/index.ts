@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { l10n, ProgressLocation, window } from 'vscode';
+import { l10n, ProgressLocation, Uri, window, workspace } from 'vscode';
 import app from '../../app';
 import StatusBarItem from '../../ui/statusBarItem';
 import { FileEntry, TransferTask } from '../../core';
@@ -22,8 +22,13 @@ import {
 import { claimWatcherSuppression } from '../../modules/watcherSuppression';
 import { onTransferEvent } from '../../modules/serviceManager';
 import { reportUploadBatch } from '../../modules/afterUpload';
+import * as output from '../../ui/output';
+import { getManualUploadOutcome } from './manualUploadOutcome';
 
 function formatSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
   if (bytes >= 1024 * 1024 * 1024) {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   }
@@ -90,7 +95,8 @@ function reportDeletions(label: string, deleted: FileEntry[]): void {
 async function withTransferProgress<T>(
   title: string,
   scheduler: { stop(): void },
-  body: (trackTask: (task: TransferTask) => void) => Promise<T>
+  body: (trackTask: (task: TransferTask) => void) => Promise<T>,
+  showBytes = false
 ): Promise<T> {
   return window.withProgress(
     { location: ProgressLocation.Notification, title, cancellable: true },
@@ -100,7 +106,19 @@ async function withTransferProgress<T>(
       let failed = 0;
 
       const eventSub = onTransferEvent(({ type, task, error }) => {
-        if (type !== 'done' || !batchTasks.has(task)) {
+        if (!batchTasks.has(task)) {
+          return;
+        }
+        if (showBytes && type === 'progress') {
+          const bytes = formatSize(task.transferredBytes);
+          progress.report({
+            message:
+              task.totalBytes === undefined
+                ? l10n.t('{0} transferred', bytes)
+                : l10n.t('{0} / {1}', bytes, formatSize(task.totalBytes)),
+          });
+        }
+        if (type !== 'done') {
           return;
         }
         completed++;
@@ -137,11 +155,14 @@ function trackUploads() {
   const tasks = new Set<TransferTask>();
   let uploaded = 0;
   let failed = 0;
+  let cancelled = 0;
   const sub = onTransferEvent(({ type, task, error }) => {
-    if (type !== 'done' || !tasks.has(task) || task.isCancelled()) {
+    if (type !== 'done' || !tasks.has(task)) {
       return;
     }
-    if (error) {
+    if (task.isCancelled()) {
+      cancelled++;
+    } else if (error) {
       failed++;
     } else {
       uploaded++;
@@ -155,7 +176,7 @@ function trackUploads() {
     },
     finish() {
       sub.dispose();
-      return { uploaded, failed };
+      return { uploaded, failed, cancelled, scheduled: tasks.size };
     },
   };
 }
@@ -181,6 +202,13 @@ function createTransferHandle(
     const remoteFs = await this.fileService.getRemoteFileSystem(this.config);
     const localFs = this.fileService.getLocalFileSystem();
     const { localFsPath, remoteFsPath } = this.target;
+    const manualFeedback =
+      direction === TransferDirection.LOCAL_TO_REMOTE &&
+      option.manualFeedback &&
+      !option.automatic &&
+      workspace
+        .getConfiguration('sftp', Uri.file(localFsPath))
+        .get<boolean>('showManualUploadNotifications', false);
     // Claim before any local write begins. This common path covers Download,
     // Edit in Local, download-on-open, and folder downloads.
     const releaseWatcherClaim =
@@ -234,14 +262,19 @@ function createTransferHandle(
       };
     }
     try {
-      if (progressTitle) {
-        await withTransferProgress(progressTitle(this), scheduler, async trackTask => {
-          await transfer(transferConfig, t => {
-            trackTask(t);
-            queue(t);
-          });
-          await scheduler.run();
-        });
+      if (progressTitle || manualFeedback) {
+        await withTransferProgress(
+          progressTitle?.(this) ?? l10n.t('SFTP: uploading {0}', path.basename(localFsPath)),
+          scheduler,
+          async trackTask => {
+            await transfer(transferConfig, t => {
+              trackTask(t);
+              queue(t);
+            });
+            await scheduler.run();
+          },
+          Boolean(manualFeedback)
+        );
       } else {
         await transfer(transferConfig, queue);
         await scheduler.run();
@@ -249,13 +282,43 @@ function createTransferHandle(
       completed = true;
     } finally {
       releaseWatcherClaim?.();
-      const { uploaded, failed } = uploads.finish();
+      const { uploaded, failed, cancelled, scheduled } = uploads.finish();
       if (direction === TransferDirection.LOCAL_TO_REMOTE) {
         reportUploadBatch(this.fileService, this.config, {
           changed: uploaded,
           failed: completed ? failed : failed + 1,
           automatic: Boolean(option.automatic),
         });
+      }
+      if (manualFeedback) {
+        const outcome = getManualUploadOutcome({
+          completed,
+          uploaded,
+          failed,
+          cancelled,
+          scheduled,
+          stopped: scheduler.isStopped(),
+          skipped: skipped.length,
+        });
+        const filename = path.basename(localFsPath);
+        const showLog = l10n.t('Show Log');
+        // Failures already have an error notification from the service manager
+        // (or the command error handler), so don't produce a duplicate toast.
+        if (outcome === 'uploaded') {
+          const message =
+            uploaded === 1
+              ? l10n.t('SFTP: uploaded {0}', filename)
+              : l10n.t('SFTP: uploaded {0} files', uploaded);
+          void window.showInformationMessage(message, showLog).then(choice => {
+            if (choice === showLog) {
+              output.show();
+            }
+          });
+        } else if (outcome === 'cancelled') {
+          void window.showInformationMessage(l10n.t('SFTP: upload cancelled ({0})', filename));
+        } else if (outcome === 'skipped') {
+          void window.showWarningMessage(l10n.t('SFTP: no complete upload for {0}', filename));
+        }
       }
     }
     reportSkipped(direction === TransferDirection.LOCAL_TO_REMOTE ? 'Upload' : 'Download', skipped);
@@ -270,7 +333,7 @@ const uploadHandle = createTransferHandle(TransferDirection.LOCAL_TO_REMOTE);
 const downloadHandle = createTransferHandle(TransferDirection.REMOTE_TO_LOCAL);
 // Folder/project transfers can run long enough to need visible progress and a
 // way to cancel -- single-file transfers finish too fast for that to be
-// anything but noise, so only these two variants show a notification.
+// anything but noise by default; manual single-file uploads can opt in.
 const uploadFolderHandle = createTransferHandle(TransferDirection.LOCAL_TO_REMOTE, ctx =>
   l10n.t('SFTP: uploading {0}', path.basename(ctx.target.localFsPath))
 );
