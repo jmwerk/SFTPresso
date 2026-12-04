@@ -28,6 +28,7 @@ Actively maintained by [@jmwerk](https://github.com/jmwerk). Forked from [Natizy
 - **Diff** a file against its remote copy, or **Compare Folders** for a recursive diff, from either the Explorer or the Remote Explorer — by timestamp, or by SHA-256 of the contents (`compareMode`), hashed on the server so nothing is downloaded
 - **Sync** in either or both directions, with an optional dry-run preview (`syncConfirm`)
 - **Upload/Download** files, folders, or the whole project — optionally to all profiles at once
+- Optional **manual upload notifications** (`sftp.showManualUploadNotifications` in VS Code settings) show progress and confirm successful single-file uploads without opening the Output panel.
 - **Upload on save** — with a one-click **`SFTP: Toggle Upload on Save`** command and a status-bar indicator — and a **file watcher** for changes made outside the editor
 - **Server-side rename and move** — a single remote `rename()` call regardless of size, from the Remote Explorer context menu, by dragging within the Remote Explorer (`remoteExplorer.enableDragAndDrop`), or automatically via `watcher.autoRename`, instead of a full re-upload
 - **Add to Ignore** from the file-explorer right-click menu — appends a file or folder to `ignore` without hand-editing `sftp.json`

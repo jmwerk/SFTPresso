@@ -13,7 +13,10 @@ import logger from '../../logger';
 import { getOpenTextDocuments } from '../../host';
 import { ContentHasher } from '../../core/contentHash';
 
-interface InternalTransferOption extends FileHandleOption, TransferTaskTransferOption {}
+interface InternalTransferOption extends FileHandleOption, TransferTaskTransferOption {
+  // Set only by the explicit single-file upload commands.
+  manualFeedback?: boolean;
+}
 
 type ExternalTransferOption<T extends InternalTransferOption> = Pick<
   T,

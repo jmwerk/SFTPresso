@@ -19,6 +19,7 @@ interface CommandOption extends BaseCommandOption {
 
 interface FileCommandOption extends BaseCommandOption {
   handleFile: (ctx: FileHandlerContext) => Promise<unknown>;
+  handleSingleFile?: (ctx: FileHandlerContext) => Promise<unknown>;
   getFileTarget: (...args: any[]) => undefined | Uri | Uri[] | Promise<undefined | Uri | Uri[]>;
 }
 
@@ -79,7 +80,12 @@ export function createFileCommand(commandOption: FileCommandOption & { name: str
       const targetList: Uri[] = Array.isArray(target) ? target : [target];
       const pendingTasks = targetList.map(async uri => {
         try {
-          await commandOption.handleFile(handleCtxFromUri(uri));
+          const ctx = handleCtxFromUri(uri);
+          if (targetList.length === 1 && commandOption.handleSingleFile) {
+            await commandOption.handleSingleFile(ctx);
+          } else {
+            await commandOption.handleFile(ctx);
+          }
         } catch (error) {
           reportError(error);
         }
