@@ -69,6 +69,7 @@
   "viewsWelcome.sftpTransfers.contents": "No transfers in progress.\nUploads and downloads appear here with progress, speed, and time remaining. Failed transfers stay until you retry or clear them.\n[Show Log](command:sftp.toggleOutput)",
   "color.sftp.remoteFileForeground.description": "Tab title color of a file opened from the Remote Explorer, which saves straight to the server.",
   "configuration.title": "sftp configuration",
+  "configuration.sftp.showManualUploadNotifications.description": "Show progress and completion notifications for manual single-file uploads. Does not affect upload on save or multi-selection.",
   "configuration.sftp.debug.description": "Print debug output to the sftp output channel. (reload VS Code when you change this)",
   "configuration.sftp.printDebugLog.description": "Deprecated alias for sftp.debug. Use sftp.debug instead.",
   "configuration.sftp.printDebugLog.deprecationMessage": "Deprecated: use sftp.debug instead. This setting is still honored for backward compatibility.",
