@@ -10,4 +10,7 @@ export default checkFileCommand({
   async handleFile(ctx) {
     await uploadFile(ctx, { ignore: null });
   },
+  async handleSingleFile(ctx) {
+    await uploadFile(ctx, { ignore: null, manualFeedback: true });
+  },
 });
