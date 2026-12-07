@@ -302,22 +302,23 @@ function createTransferHandle(
         });
         const filename = path.basename(localFsPath);
         const showLog = l10n.t('Show Log');
+        const offerLog = (choice: string | undefined) => {
+          if (choice === showLog) {
+            output.show();
+          }
+        };
         // Failures already have an error notification from the service manager
         // (or the command error handler), so don't produce a duplicate toast.
         if (outcome === 'uploaded') {
-          const message =
-            uploaded === 1
-              ? l10n.t('SFTP: uploaded {0}', filename)
-              : l10n.t('SFTP: uploaded {0} files', uploaded);
-          void window.showInformationMessage(message, showLog).then(choice => {
-            if (choice === showLog) {
-              output.show();
-            }
-          });
+          void window
+            .showInformationMessage(l10n.t('SFTP: uploaded {0}', filename), showLog)
+            .then(offerLog);
         } else if (outcome === 'cancelled') {
           void window.showInformationMessage(l10n.t('SFTP: upload cancelled ({0})', filename));
         } else if (outcome === 'skipped') {
-          void window.showWarningMessage(l10n.t('SFTP: no complete upload for {0}', filename));
+          void window
+            .showWarningMessage(l10n.t('SFTP: {0} was not uploaded', filename), showLog)
+            .then(offerLog);
         }
       }
     }
