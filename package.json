@@ -1138,22 +1138,22 @@
     "@types/node": "^26.6.6",
     "@types/vscode": "~1.138.0",
     "@vscode/l10n-dev": "0.0.35",
-    "@vscode/vsce": "^4.1.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "eslint": "^10.14.0",
+    "eslint": "^10.16.0",
     "jest": "^30.5.2",
-    "memfs": "4.80.0",
+    "memfs": "4.80.1",
     "patch-package": "^8.0.1",
     "prettier": "3.10.1",
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.1"
+    "typescript-eslint": "^8.74.0"
   },
   "dependencies": {
     "async": "^3.2.6",
     "basic-ftp": "^6.2.6",
     "fs-extra": "^11.4.1",
-    "ignore": "^7.0.14",
+    "ignore": "^7.0.17",
     "joi": "^18.3.2",
     "jsonc-parser": "^3.3.1",
     "lodash.debounce": "^4.0.8",
@@ -1179,9 +1179,7 @@
     ]
   },
   "overrides": {
-    "minimatch": "^11.0.4",
-    "@vscode/l10n-dev": {
-      "glob": "^13.0.6"
-    }
+    "minimatch": "^11.0.8",
+    "glob": "^14.0.6"
   }
 }
