@@ -154,6 +154,8 @@ export default class TransferTask implements Task {
   private readonly _tempSuffix = `.${randomBytes(4).toString('hex')}.new`;
   // set once the live target may be gone: the temp file could be the only copy
   private _mustKeepTempFile = false;
+  // temp file that still has to be deleted, unless the transfer completes
+  private _leftoverTempFile: string | undefined;
   private _runCount = 0;
   // private _fileStatus: FileStatus;
 
@@ -506,16 +508,24 @@ export default class TransferTask implements Task {
     return this._targetFsPath + (this._TransferOption.useTempFile ? this._tempSuffix : '');
   }
 
+  private _trackTempFile(uploadTarget: string) {
+    if (this._TransferOption.useTempFile && !this._mustKeepTempFile) {
+      this._leftoverTempFile = uploadTarget;
+    }
+  }
+
   private async _moveIntoPlace(uploadTarget: string) {
     const target = this._targetFsPath;
     const targetFs = this._targetFs;
     logger.info('moving from: ' + uploadTarget + ' to: ' + target);
     if (this._TransferOption.openSsh) {
       await targetFs.renameAtomic(uploadTarget, target);
+      this._leftoverTempFile = undefined;
       return;
     }
 
     this._mustKeepTempFile = true;
+    this._leftoverTempFile = undefined;
     try {
       await targetFs.unlink(target);
     } catch (error) {
@@ -525,7 +535,8 @@ export default class TransferTask implements Task {
     this._mustKeepTempFile = false;
   }
 
-  // Best effort: on a dropped connection the delete fails too.
+  // On a dropped connection the delete fails too. basic-ftp also closes the
+  // connection when an upload is aborted; see removeLeftoverTempFile().
   private async _discardTempFile(targetFs: FileSystem, uploadTarget: string, run: number) {
     if (!this._TransferOption.useTempFile) {
       return;
@@ -540,8 +551,29 @@ export default class TransferTask implements Task {
     }
     try {
       await targetFs.unlink(uploadTarget);
+      this._leftoverTempFile = undefined;
     } catch (error) {
       logger.debug(`could not remove temp file ${uploadTarget}: ${error.message}`);
+    }
+  }
+
+  // Deletes a remote temp file the failed attempt couldn't, over a connection
+  // that works. Only for a task that won't be retried automatically.
+  async removeLeftoverTempFile(connect: () => Promise<FileSystem>) {
+    const leftover = this._leftoverTempFile;
+    if (!leftover || this._transferDirection !== TransferDirection.LOCAL_TO_REMOTE) {
+      return;
+    }
+    const run = this._runCount;
+    try {
+      const targetFs = await connect();
+      // Retry Transfer may have started writing to it again meanwhile
+      if (run === this._runCount && this._leftoverTempFile === leftover) {
+        await targetFs.unlink(leftover);
+        this._leftoverTempFile = undefined;
+      }
+    } catch (error) {
+      logger.warn(`could not remove temp file ${leftover}: ${error.message}`);
     }
   }
 
@@ -588,6 +620,7 @@ export default class TransferTask implements Task {
     };
 
     try {
+      this._trackTempFile(uploadTarget);
       if (this._transferDirection === TransferDirection.REMOTE_TO_LOCAL) {
         await srcFs.getToFile(src, uploadTarget, transferOption);
       } else {
@@ -634,6 +667,7 @@ export default class TransferTask implements Task {
     const run = this._runCount;
     const openUploadTarget = async () => {
       uploadFd = await targetFs.open(uploadTarget, 'w');
+      this._trackTempFile(uploadTarget);
     };
     const openSource = async () => {
       this._handle = await srcFs.get(src);

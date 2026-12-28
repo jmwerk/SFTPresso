@@ -171,6 +171,38 @@ describe('TransferTask temp file', () => {
     await retry;
   });
 
+  it('removes over a new connection what a dropped one left behind', async () => {
+    const { files, failing, targetFs, createTask, tempFiles } = setup();
+    failing.add('put');
+    const { unlink } = targetFs;
+    targetFs.unlink = async () => {
+      throw new Error('Client is closed');
+    };
+    const task = createTask();
+    await expect(task.run()).rejects.toThrow('put failed');
+    expect(tempFiles()).toHaveLength(1);
+
+    await task.removeLeftoverTempFile(async () => ({ ...targetFs, unlink }));
+
+    expect(Array.from(files)).toEqual([[TARGET, 'old']]);
+  });
+
+  it.each<[string, Step[]]>([
+    ['nothing is left', ['put']],
+    ['the temp file must be kept', ['rename']],
+    ['the upload succeeded', []],
+  ])('does not reconnect when %s', async (_, steps) => {
+    const { failing, createTask } = setup();
+    steps.forEach(step => failing.add(step));
+    const task = createTask();
+    await task.run().catch(() => undefined);
+    const connect = jest.fn();
+
+    await task.removeLeftoverTempFile(connect);
+
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it('leaves the target alone when useTempFile is off', async () => {
     const { failing, targetFs, openHandles, createTask } = setup({ useTempFile: false });
     failing.add('put');

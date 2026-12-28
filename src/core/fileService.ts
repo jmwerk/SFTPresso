@@ -449,6 +449,7 @@ export default class FileService {
   private _pendingTransferTasks: Set<TransferTask> = new Set();
   private _transferSchedulers: TransferScheduler[] = [];
   private _schedulerGroup: TransferSchedulerGroup;
+  private _disconnectCount = 0;
   private _config: FileServiceConfig;
   private _configValidator: ConfigValidator;
   // resolved configs by profile name. getConfig() is on hot paths (every file
@@ -586,6 +587,14 @@ export default class FileService {
     >();
     const gateTickets = new Map<TransferTask, GateTicket>();
 
+    const disconnectCount = this._disconnectCount;
+    const removeLeftoverTempFile = (task: TransferTask) => {
+      // don't reopen a connection the user closed
+      if (config && disconnectCount === this._disconnectCount) {
+        task.removeLeftoverTempFile(() => this.getRemoteFileSystem(config));
+      }
+    };
+
     const unwrapTask = (task: any): TransferTask => task.transferTask;
     const queueTask = (transferTask: TransferTask) => {
       scheduler.add({
@@ -681,6 +690,9 @@ export default class FileService {
 
       this._eventEmitter.emit(Event.AFTER_TRANSFER, err, transferTask);
       transferTask.dispose();
+      if (err) {
+        removeLeftoverTempFile(transferTask);
+      }
     });
 
     let runningPromise: Promise<void> | null = null;
@@ -719,6 +731,7 @@ export default class FileService {
           task.cancel();
           fileService._eventEmitter.emit(Event.AFTER_TRANSFER, error, task);
           task.dispose();
+          removeLeftoverTempFile(task);
         });
         scheduler.empty();
         if (scheduler.pendingCount <= 0) {
@@ -988,6 +1001,7 @@ export default class FileService {
   // connection open -- quite possibly the wedged one they ran the command to
   // clear. Same leak applied on config reload and on deactivate.
   private _disposeFileSystem(): number {
+    this._disconnectCount += 1;
     let closed = 0;
     this._eachResolvableConfig(config => {
       if (removeRemoteFs(getHostInfo(config))) {
