@@ -3,7 +3,7 @@ import * as path from 'path';
 import app from '../../app';
 import logger from '../../logger';
 import { simplifyPath } from '../../helper';
-import { getActiveTextEditor, showErrorMessage } from '../../host';
+import { getActiveTextEditor, showErrorMessage, showWarningMessage } from '../../host';
 import * as output from '../../ui/output';
 import { formatBytes } from '../../utils';
 import { UResource, FileService, TransferTask } from '../../core';
@@ -261,6 +261,36 @@ export function refreshUploadOnSaveState() {
   }
 }
 
+const sharedContextWarned = new Set<string>();
+
+// Services are keyed by local folder, so a second config for the same folder
+// replaces the first. A reload disposes the old services before this runs.
+function warnSharedContext(basePath: string, config: any) {
+  const replaced = serviceManager.get(basePath);
+  if (!replaced) {
+    return;
+  }
+
+  const replacedLabel = replaced.name || replaced.getRawConfig().host;
+  const label = config.name || config.host;
+  logger.warn(
+    `"${replacedLabel}" and "${label}" both map ${basePath}; "${replacedLabel}" is ignored`
+  );
+  // reloads happen on every sftp.json save, so notify once per folder
+  if (sharedContextWarned.has(basePath)) {
+    return;
+  }
+  sharedContextWarned.add(basePath);
+  showWarningMessage(
+    l10n.t(
+      '"{0}" is ignored because "{1}" uses the same local folder ({2}). Give each config its own "context", or use profiles to deploy one folder to several servers.',
+      replacedLabel,
+      label,
+      simplifyPath(basePath)
+    )
+  );
+}
+
 export function createFileService(config: any, workspace: string) {
   // defaultProfile (else the profile identical to the base config) picks the starting profile;
   // a config reload (an edit, the upload-on-save toggle) must keep whatever the user switched to
@@ -276,6 +306,7 @@ export function createFileService(config: any, workspace: string) {
 
   logger.info(`config at ${normalizedBasePath}`, maskConfig(config));
 
+  warnSharedContext(normalizedBasePath, config);
   serviceManager.add(normalizedBasePath, service);
   service.name = config.name;
   service.setConfigValidator(validateConfig);
