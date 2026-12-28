@@ -96,7 +96,7 @@ To deploy to every environment at once, use the **`… To All Profiles`** [uploa
 
 ## Multiple contexts (array config)
 
-Map different workspace subfolders to different servers (or different remote paths). The `context` values must differ, and `name` is **required**:
+Map different workspace subfolders to different servers (or different remote paths). The `context` values must differ, and `name` is **required**. If two configs share a `context`, only the last one is used and SFTPresso shows a warning; to deploy one folder to several servers, use [profiles](#profiles-dev--prod) instead:
 
 ```json
 [

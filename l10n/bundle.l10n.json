@@ -188,6 +188,7 @@
   "stalled": "stalled",
   "1 file failed to transfer": "1 file failed to transfer",
   "{0} files failed to transfer": "{0} files failed to transfer",
+  "\"{0}\" is ignored because \"{1}\" uses the same local folder ({2}). Give each config its own \"context\", or use profiles to deploy one folder to several servers.": "\"{0}\" is ignored because \"{1}\" uses the same local folder ({2}). Give each config its own \"context\", or use profiles to deploy one folder to several servers.",
   "Cancelled: {0}": "Cancelled: {0}",
   "Done: {0}": "Done: {0}",
   "View Remote Resource": "View Remote Resource",

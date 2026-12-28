@@ -123,6 +123,12 @@ export default class Trie<T> {
     return true;
   }
 
+  get(path: string | string[]): T | null {
+    const tokens = Array.isArray(path) ? path : this.splitPath(path);
+    const node = this.findNode(this.root, tokens);
+    return node ? node.getValue() : null;
+  }
+
   findPrefix(path: string | string[]): T | null {
     const tokens = Array.isArray(path) ? path : this.splitPath(path);
     const node = this.findPrefixNode(this.root, tokens);
