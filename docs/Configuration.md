@@ -426,7 +426,7 @@ Reference a connection defined in User Settings under `remotefs.remote` instead 
 | `remote` | string |
 
 ### retry
-Re-runs a transfer automatically when it fails for a transient reason — dropped/reset connection, timeout, closed SSH channel, FTP 4xx. Things that'll just fail the same way again (permission denied, file not found, FTP 5xx) don't get retried — no point.
+Re-runs a transfer automatically when it fails for a transient reason — dropped/reset/refused connection, unreachable host, timeout, closed SSH channel, FTP 4xx. Things that'll just fail the same way again (permission denied, file not found, FTP 5xx) don't get retried — no point.
 
 Backoff doubles each attempt (`delay × 2ⁿ`, capped at 15s) — so the defaults give you 2s, then 4s. `attempts: 0` turns it off entirely.
 
