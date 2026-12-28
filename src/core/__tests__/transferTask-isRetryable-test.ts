@@ -6,9 +6,46 @@ function errorWith(props: object, message = 'transfer failed') {
 
 describe('isRetryable', () => {
   it('retries transient network errors', () => {
-    for (const code of ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTCONN']) {
+    for (const code of [
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'EPIPE',
+      'ENOTCONN',
+      'ECONNREFUSED',
+      'ECONNABORTED',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+      'ENETRESET',
+      'EAI_AGAIN',
+    ]) {
       expect(isRetryable(errorWith({ code }))).toBe(true);
     }
+  });
+
+  it.each([
+    'Server sent FIN packet unexpectedly, closing connection.',
+    'Server closed connection unexpectedly.',
+    'Socket closed due to transmission error (control socket)',
+    'Timeout (control socket)',
+    'Timeout (data socket)',
+    'Timeout when trying to open data connection to 203.0.113.10:50000',
+  ])('retries a connection basic-ftp reports as dropped: %s', message => {
+    expect(isRetryable(new Error(message))).toBe(true);
+    // what every later command on that client fails with
+    expect(isRetryable(errorWith({ code: '0' }, `Client is closed because ${message}`))).toBe(true);
+  });
+
+  it.each(['Not connected', 'No connection', 'Connection lost', 'Keepalive timeout'])(
+    'retries a connection ssh2 reports as dropped: %s',
+    message => {
+      expect(isRetryable(new Error(message))).toBe(true);
+    }
+  );
+
+  it('does not retry on a client we closed ourselves', () => {
+    expect(
+      isRetryable(errorWith({ code: '0' }, 'Client is closed because User closed client'))
+    ).toBe(false);
   });
 
   it('does not retry permission or not-found errors', () => {

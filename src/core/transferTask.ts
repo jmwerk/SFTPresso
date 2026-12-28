@@ -73,7 +73,18 @@ interface ProgressSample {
 
 // network/transport hiccups: the same transfer has a decent chance of working
 // on a fresh connection
-const RETRYABLE_ERROR_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTCONN']);
+const RETRYABLE_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENOTCONN',
+  'ECONNREFUSED',
+  'ECONNABORTED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENETRESET',
+  'EAI_AGAIN',
+]);
 
 // the transfer would fail the same way however many times we run it
 const FATAL_ERROR_CODES = new Set(['EACCES', 'ENOENT']);
@@ -85,6 +96,17 @@ const RETRYABLE_MESSAGES = [
   /no response from server/i,
   // ssh2 tears the channel down under us when the connection drops
   /channel (?:is )?(?:closed|open failure)/i,
+  // ssh2 and SFTP status messages for a connection that is gone
+  /\bnot connected\b/i,
+  /\bno connection\b/i,
+  /connection lost/i,
+  /keepalive timeout/i,
+  // basic-ftp reports dropped sockets without an error code
+  /server sent FIN packet/i,
+  /server closed connection/i,
+  /socket closed due to transmission error/i,
+  /timeout \((?:control|data) socket\)/i,
+  /timeout when trying to open data connection/i,
 ];
 
 const FATAL_MESSAGES = [/permission denied/i, /no such file/i];
