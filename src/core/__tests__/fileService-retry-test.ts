@@ -29,6 +29,7 @@ function createFakeTask(results: (Error | null)[], option: { cancelled?: boolean
     dispose() {
       task.disposeCount += 1;
     },
+    removeLeftoverTempFile: jest.fn(),
     refreshRemoteFs(fs: unknown) {
       refreshedFs.push(fs);
     },
@@ -193,6 +194,32 @@ describe('transfer retry', () => {
     expect(task.runsAt).toHaveLength(3);
     const gaps = task.runsAt.slice(1).map((at, i) => at - task.runsAt[i]);
     expect(gaps).toEqual([2000, 4000]);
+  });
+
+  it('cleans up the temp file only once the last attempt has failed', async () => {
+    const config = {} as any;
+    jest.spyOn(service, 'getRemoteFileSystem').mockResolvedValue({} as any);
+    const recovered = createFakeTask([transientError(), null]);
+    const failed = createFakeTask([transientError()]);
+    const scheduler = service.createTransferScheduler(1, { attempts: 1, delay: 1000 }, 0, config);
+    scheduler.add(recovered as unknown as TransferTask);
+    scheduler.add(failed as unknown as TransferTask);
+
+    await runToCompletion(scheduler);
+
+    expect(recovered.removeLeftoverTempFile).not.toHaveBeenCalled();
+    expect(failed.removeLeftoverTempFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reconnect for a cleanup after the user disconnected', async () => {
+    const task = createFakeTask([new Error('closed')]);
+    const scheduler = service.createTransferScheduler(1, undefined, 0, {} as any);
+    scheduler.add(task as unknown as TransferTask);
+    (service as any)._disconnectCount += 1;
+
+    await runToCompletion(scheduler);
+
+    expect(task.removeLeftoverTempFile).not.toHaveBeenCalled();
   });
 
   it('drops a task waiting on a backoff when the scheduler is stopped', async () => {

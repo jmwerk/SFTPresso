@@ -151,14 +151,26 @@ export default class RemoteFileSystemProvider implements vscode.FileSystemProvid
       // a temp file renamed over a symlink would replace the link, so write through it instead
       if (config.useTempFile && !(existing && existing.type === FileType.SymbolicLink)) {
         const tempPath = path + '.new';
-        await remoteFs.put(input(), tempPath, { mode });
-        if (config.openSsh) {
-          await remoteFs.renameAtomic(tempPath, path);
-        } else {
-          if (existing) {
-            await remoteFs.unlink(path);
+        // once the old file may be gone, the temp file could be the only remote copy
+        let mustKeepTempFile = false;
+        try {
+          await remoteFs.put(input(), tempPath, { mode });
+          if (config.openSsh) {
+            await remoteFs.renameAtomic(tempPath, path);
+          } else {
+            if (existing) {
+              mustKeepTempFile = true;
+              await remoteFs.unlink(path);
+            }
+            await remoteFs.rename(tempPath, path);
           }
-          await remoteFs.rename(tempPath, path);
+        } catch (error) {
+          if (mustKeepTempFile) {
+            logger.warn(`${path} may be missing; its new version is at ${tempPath}`);
+          } else {
+            await remoteFs.unlink(tempPath).catch(() => undefined);
+          }
+          throw error;
         }
       } else {
         await remoteFs.put(input(), path, { mode });

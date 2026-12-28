@@ -128,7 +128,7 @@ Upload the file on every VS Code save. See the [Upload on save](Workflows.md#upl
 | `uploadOnSave` | boolean | `false` |
 
 ### useTempFile
-Upload to a temporary file first, then move it into place — avoids serving a half-written file to visitors while the upload is in progress.
+Upload to a temporary file first, then move it into place — avoids serving a half-written file to visitors while the upload is in progress. The temporary file sits next to the target as `<name>.<random>.new` and is removed if the upload fails, unless the server can't be reached or the old file was already deleted to make way for it.
 
 | Key | Type | Default |
 | --- | --- | --- |

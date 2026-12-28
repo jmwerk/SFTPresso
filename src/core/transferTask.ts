@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { Readable } from 'stream';
 import { CancellationTokenSource, CancellationToken } from 'vscode';
 import * as fileOperations from './fileBaseOperations';
@@ -125,6 +126,16 @@ export function isRetryable(error: any): boolean {
   return RETRYABLE_MESSAGES.some(pattern => pattern.test(message));
 }
 
+// Unlike Promise.all, rejects only after everything settled, so a handle that
+// opens after a sibling failed is still seen by the caller's cleanup.
+async function allSettledOrThrow(promises: Promise<unknown>[]) {
+  const results = await Promise.allSettled(promises);
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) {
+    throw (failed as PromiseRejectedResult).reason;
+  }
+}
+
 export default class TransferTask implements Task {
   readonly id: number;
   readonly fileType: FileType;
@@ -139,6 +150,13 @@ export default class TransferTask implements Task {
   private _cancelled: boolean;
   // retries must not back up the half-written file a failed attempt left behind
   private _beforeOverwriteDone = false;
+  // stable across retries, so a retry overwrites a leftover it couldn't delete
+  private readonly _tempSuffix = `.${randomBytes(4).toString('hex')}.new`;
+  // set once the live target may be gone: the temp file could be the only copy
+  private _mustKeepTempFile = false;
+  // temp file that still has to be deleted, unless the transfer completes
+  private _leftoverTempFile: string | undefined;
+  private _runCount = 0;
   // private _fileStatus: FileStatus;
 
   // how many times this task has been retried after a failure. Owned by the
@@ -393,6 +411,7 @@ export default class TransferTask implements Task {
   }
 
   private async _run() {
+    this._runCount += 1;
     const src = this._srcFsPath;
     const target = this._targetFsPath;
     const srcFs = this._srcFs;
@@ -485,6 +504,79 @@ export default class TransferTask implements Task {
     return Math.max(2, Math.floor(PARALLEL_CHUNK_BUDGET / Math.max(1, batchConcurrency)));
   }
 
+  private _uploadTarget(): string {
+    return this._targetFsPath + (this._TransferOption.useTempFile ? this._tempSuffix : '');
+  }
+
+  private _trackTempFile(uploadTarget: string) {
+    if (this._TransferOption.useTempFile && !this._mustKeepTempFile) {
+      this._leftoverTempFile = uploadTarget;
+    }
+  }
+
+  private async _moveIntoPlace(uploadTarget: string) {
+    const target = this._targetFsPath;
+    const targetFs = this._targetFs;
+    logger.info('moving from: ' + uploadTarget + ' to: ' + target);
+    if (this._TransferOption.openSsh) {
+      await targetFs.renameAtomic(uploadTarget, target);
+      this._leftoverTempFile = undefined;
+      return;
+    }
+
+    this._mustKeepTempFile = true;
+    this._leftoverTempFile = undefined;
+    try {
+      await targetFs.unlink(target);
+    } catch (error) {
+      // Just ignore
+    }
+    await targetFs.rename(uploadTarget, target);
+    this._mustKeepTempFile = false;
+  }
+
+  // On a dropped connection the delete fails too. basic-ftp also closes the
+  // connection when an upload is aborted; see removeLeftoverTempFile().
+  private async _discardTempFile(targetFs: FileSystem, uploadTarget: string, run: number) {
+    if (!this._TransferOption.useTempFile) {
+      return;
+    }
+    if (this._mustKeepTempFile) {
+      logger.warn(`${this._targetFsPath} may be missing; its new version is at ${uploadTarget}`);
+      return;
+    }
+    // a retry already reuses this path, so a late cleanup would delete its file
+    if (run !== this._runCount) {
+      return;
+    }
+    try {
+      await targetFs.unlink(uploadTarget);
+      this._leftoverTempFile = undefined;
+    } catch (error) {
+      logger.debug(`could not remove temp file ${uploadTarget}: ${error.message}`);
+    }
+  }
+
+  // Deletes a remote temp file the failed attempt couldn't, over a connection
+  // that works. Only for a task that won't be retried automatically.
+  async removeLeftoverTempFile(connect: () => Promise<FileSystem>) {
+    const leftover = this._leftoverTempFile;
+    if (!leftover || this._transferDirection !== TransferDirection.LOCAL_TO_REMOTE) {
+      return;
+    }
+    const run = this._runCount;
+    try {
+      const targetFs = await connect();
+      // Retry Transfer may have started writing to it again meanwhile
+      if (run === this._runCount && this._leftoverTempFile === leftover) {
+        await targetFs.unlink(leftover);
+        this._leftoverTempFile = undefined;
+      }
+    } catch (error) {
+      logger.warn(`could not remove temp file ${leftover}: ${error.message}`);
+    }
+  }
+
   // Same shape as _transferFile(), but the byte-moving part is delegated to
   // the target/source filesystem's parallel-chunk transfer instead of a piped
   // stream. perserveTargetMode is resolved up front here (one extra
@@ -495,10 +587,11 @@ export default class TransferTask implements Task {
     const target = this._targetFsPath;
     const srcFs = this._srcFs;
     const targetFs = this._targetFs;
-    const { perserveTargetMode, useTempFile, openSsh, fallbackMode, atime, mtime, filePerm, size } =
+    const { perserveTargetMode, useTempFile, fallbackMode, atime, mtime, filePerm, size } =
       this._TransferOption;
     let mode = filePerm ? parseInt(String(filePerm), 8) : this._TransferOption.mode;
-    const uploadTarget = target + (useTempFile ? '.new' : '');
+    const uploadTarget = this._uploadTarget();
+    const run = this._runCount;
     const totalSize = size || 0;
 
     if (
@@ -526,40 +619,36 @@ export default class TransferTask implements Task {
       token: this.token,
     };
 
-    if (this._transferDirection === TransferDirection.REMOTE_TO_LOCAL) {
-      await srcFs.getToFile(src, uploadTarget, transferOption);
-    } else {
-      await targetFs.putFromFile(src, uploadTarget, transferOption);
-    }
-
-    if (atime && mtime) {
-      try {
-        const fd = await targetFs.open(uploadTarget, 'r+');
-        try {
-          await targetFs.futimes(fd, Math.floor(atime / 1000), Math.floor(mtime / 1000));
-        } finally {
-          await targetFs.close(fd);
-        }
-      } catch (error) {
-        if (!hasWarnedModifedTimePermission) {
-          hasWarnedModifedTimePermission = true;
-          logger.warn(`Can't set modified time to the file because ${error.message}`);
-        }
-      }
-    }
-
-    if (useTempFile) {
-      logger.info('moving from: ' + uploadTarget + ' to: ' + target);
-      if (openSsh) {
-        await targetFs.renameAtomic(uploadTarget, target);
+    try {
+      this._trackTempFile(uploadTarget);
+      if (this._transferDirection === TransferDirection.REMOTE_TO_LOCAL) {
+        await srcFs.getToFile(src, uploadTarget, transferOption);
       } else {
-        try {
-          await targetFs.unlink(target);
-        } catch (error) {
-          // Just ignore
-        }
-        await targetFs.rename(uploadTarget, target);
+        await targetFs.putFromFile(src, uploadTarget, transferOption);
       }
+
+      if (atime && mtime) {
+        try {
+          const fd = await targetFs.open(uploadTarget, 'r+');
+          try {
+            await targetFs.futimes(fd, Math.floor(atime / 1000), Math.floor(mtime / 1000));
+          } finally {
+            await targetFs.close(fd);
+          }
+        } catch (error) {
+          if (!hasWarnedModifedTimePermission) {
+            hasWarnedModifedTimePermission = true;
+            logger.warn(`Can't set modified time to the file because ${error.message}`);
+          }
+        }
+      }
+
+      if (useTempFile) {
+        await this._moveIntoPlace(uploadTarget);
+      }
+    } catch (error) {
+      await this._discardTempFile(targetFs, uploadTarget, run);
+      throw error;
     }
   }
 
@@ -568,52 +657,56 @@ export default class TransferTask implements Task {
     const target = this._targetFsPath;
     const srcFs = this._srcFs;
     const targetFs = this._targetFs;
-    const { perserveTargetMode, useTempFile, openSsh, fallbackMode, atime, mtime, filePerm } =
+    const { perserveTargetMode, useTempFile, fallbackMode, atime, mtime, filePerm } =
       this._TransferOption;
     // Set the mode if it's specified in the config, otherwise get mode from server.
     let mode = filePerm ? parseInt(String(filePerm), 8) : this._TransferOption.mode;
     let targetFd; // Destination file
     let uploadFd; // Temp file or destination file when no temp file is used
-    const uploadTarget = target + (useTempFile ? '.new' : '');
-
-    // Use mode first.
-    // Then check perserveTargetMode and fallback to fallbackMode if fail to get mode of target
-    if (mode === undefined && perserveTargetMode) {
-      if (useTempFile) {
-        [targetFd, uploadFd] = await Promise.all([
-          targetFs
-            .open(target, 'r') // Get handle for reading the target mode
-            .catch(() => null), // Return null if target file doesn't exist
-          targetFs.open(uploadTarget, 'w'), // Get handle for the file upload
-        ]);
-      } else {
-        targetFd = uploadFd = await targetFs.open(uploadTarget, 'w');
-      }
-
-      if (targetFd) {
-        [this._handle, mode] = await Promise.all([
-          srcFs.get(src),
-          targetFs
-            .fstat(targetFd)
-            .then(stat => stat.mode)
-            .catch(() => fallbackMode),
-        ]);
-
-        if (useTempFile) {
-          targetFs.close(targetFd);
-        }
-      } else {
-        this._handle = await srcFs.get(src);
-        mode = fallbackMode;
-      }
-    } else {
-      [this._handle, uploadFd] = await Promise.all([
-        srcFs.get(src),
-        targetFs.open(uploadTarget, 'w'),
-      ]);
-    }
+    const uploadTarget = this._uploadTarget();
+    const run = this._runCount;
+    const openUploadTarget = async () => {
+      uploadFd = await targetFs.open(uploadTarget, 'w');
+      this._trackTempFile(uploadTarget);
+    };
+    const openSource = async () => {
+      this._handle = await srcFs.get(src);
+    };
 
     try {
+      // Use mode first.
+      // Then check perserveTargetMode and fallback to fallbackMode if fail to get mode of target
+      if (mode === undefined && perserveTargetMode) {
+        if (useTempFile) {
+          await allSettledOrThrow([
+            targetFs
+              .open(target, 'r') // Get handle for reading the target mode
+              .then(fd => (targetFd = fd))
+              .catch(() => null), // Leave unset if target file doesn't exist
+            openUploadTarget(), // Get handle for the file upload
+          ]);
+        } else {
+          await openUploadTarget();
+          targetFd = uploadFd;
+        }
+
+        if (targetFd) {
+          await allSettledOrThrow([
+            openSource(),
+            targetFs
+              .fstat(targetFd)
+              .then(stat => stat.mode)
+              .catch(() => fallbackMode)
+              .then(targetMode => (mode = targetMode)),
+          ]);
+        } else {
+          await openSource();
+          mode = fallbackMode;
+        }
+      } else {
+        await allSettledOrThrow([openSource(), openUploadTarget()]);
+      }
+
       if (useTempFile) {
         logger.info('uploading temp file: ' + uploadTarget);
       }
@@ -635,20 +728,19 @@ export default class TransferTask implements Task {
       }
 
       if (useTempFile) {
-        logger.info('moving from: ' + target + '.new' + ' to: ' + target);
-        if (openSsh) {
-          await targetFs.renameAtomic(uploadTarget, target);
-        } else {
-          try {
-            await targetFs.unlink(target);
-          } catch (error) {
-            // Just ignore
-          }
-          await targetFs.rename(uploadTarget, target);
-        }
+        await this._moveIntoPlace(uploadTarget);
       }
+    } catch (error) {
+      if (uploadFd !== undefined) {
+        await targetFs.close(uploadFd).catch(() => undefined);
+        await this._discardTempFile(targetFs, uploadTarget, run);
+      }
+      throw error;
     } finally {
-      await targetFs.close(uploadFd);
+      if (useTempFile && targetFd) {
+        targetFs.close(targetFd).catch(() => undefined);
+      }
     }
+    await targetFs.close(uploadFd);
   }
 }
