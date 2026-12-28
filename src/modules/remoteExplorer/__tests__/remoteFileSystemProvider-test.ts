@@ -284,6 +284,36 @@ describe('RemoteFileSystemProvider', () => {
     expect(remoteFs.renameAtomic).toHaveBeenCalledWith('/srv/a.txt.new', '/srv/a.txt');
   });
 
+  test('a failed useTempFile save removes the temp file and leaves the old file', async () => {
+    const { provider, remoteFs, files } = setup(
+      { '/srv/a.txt': file('old') },
+      { useTempFile: true, openSsh: true }
+    );
+    remoteFs.renameAtomic.mockRejectedValueOnce(new Error('rename failed'));
+
+    await expect(
+      provider.writeFile(uriOf('/srv/a.txt'), Buffer.from('new'), CREATE)
+    ).rejects.toBeDefined();
+
+    expect(files['/srv/a.txt.new']).toBeUndefined();
+    expect(files['/srv/a.txt'].data!.toString()).toBe('old');
+  });
+
+  test('keeps the temp file when the old file is already gone', async () => {
+    const { provider, remoteFs, files } = setup(
+      { '/srv/a.txt': file('old') },
+      { useTempFile: true }
+    );
+    remoteFs.rename.mockRejectedValueOnce(new Error('rename failed'));
+
+    await expect(
+      provider.writeFile(uriOf('/srv/a.txt'), Buffer.from('new'), CREATE)
+    ).rejects.toBeDefined();
+
+    expect(files['/srv/a.txt']).toBeUndefined();
+    expect(files['/srv/a.txt.new'].data!.toString()).toBe('new');
+  });
+
   test('a symlinked file is written through the link, never replaced by a temp file', async () => {
     const { provider, files } = setup(
       {

@@ -111,7 +111,7 @@ describe('TransferTask parallel-chunk transfer', () => {
 
     await task.run();
 
-    expect(fs.existsSync('/remote/big.bin.new')).toBe(false);
+    expect(fs.readdirSync('/remote')).toEqual(['big.bin']);
     expect(fs.readFileSync('/remote/big.bin')).toEqual(content(BIG_SIZE, 0x44));
   });
 
